@@ -1,29 +1,30 @@
-import { bell, degree, flute, madal, minor5, pad, pluck } from './kit/instruments.ts'
-import { compose } from './kit/compose.ts'
-import { between, portion, seeded } from './kit/maths.ts'
+import { degree, mellow, minor5, semitone } from './kit/instruments.ts'
+import { between, lerp, pick, portion } from './kit/maths.ts'
+import { bansuri, breathe, glow, soothe } from './kit/music.ts'
+import { bird, breeze } from './kit/nature.ts'
 import { everyBeat, hiss, loopNoise, play, setUpSound, tone, whenSoundStarts } from './kit/sound.ts'
 import type { Grain } from './planet.ts'
 import type { Now } from './scene.ts'
 
-setUpSound({ tail: 2.8, brightness: 0.35 })
+setUpSound({ tail: 4.6, brightness: 0.2 })
 
 /** What the drill sounds like in each kind of ground: the pitch of the grinding, how sharp it is, and how loud. */
 const ground: Record<Grain, [freq: number, q: number, gain: number]> = {
-  soil: [620, 0.6, 0.3],
-  strata: [1150, 0.8, 0.2],
-  granite: [2300, 1.4, 0.16],
-  gneiss: [1700, 1.6, 0.18],
-  facets: [980, 2.2, 0.2],
-  deep: [340, 1, 0.4],
-  liquid: [210, 0.7, 0.55],
-  crystal: [3100, 3, 0.12],
-  sea: [420, 0.5, 0.2],
+  soil: [420, 0.5, 0.26],
+  strata: [620, 0.6, 0.2],
+  granite: [980, 0.8, 0.15],
+  gneiss: [820, 0.9, 0.16],
+  facets: [560, 1.4, 0.2],
+  deep: [240, 0.8, 0.34],
+  liquid: [180, 0.6, 0.42],
+  crystal: [1150, 1.6, 0.12],
+  sea: [340, 0.5, 0.2],
 }
 
-export const live: Now = { depth: 0, rising: false, layer: '', grain: 'soil', underSea: false, busy: 0 }
+export const live: Now = { depth: 0, along: 0, rising: false, layer: '', grain: 'soil', underSea: false, busy: 0 }
 
-const tune = compose(seeded('down we go'), 16, 0.62, 2, 11)
-const root = -24
+/** The E below middle C. The music sinks with you, and comes back up on the other side. */
+const HOME = -17
 
 export const startSound = () =>
   whenSoundStarts((desk) => {
@@ -56,7 +57,7 @@ export const startSound = () =>
     chugged.gain.value = 0.7
     chug.connect(chugDepth).connect(chugged.gain)
     chug.start()
-    const grit = loopNoise(desk, 'white')
+    const grit = loopNoise(desk, 'pink')
     const band = ctx.createBiquadFilter()
     band.type = 'bandpass'
     const gritLevel = ctx.createGain()
@@ -72,90 +73,85 @@ export const startSound = () =>
     rumbleLevel.gain.value = 0
     rumble.connect(low).connect(rumbleLevel).connect(bed)
 
-    // Music goes through a filter that closes with depth, as if the ground were muffling it.
-    const lid = ctx.createBiquadFilter()
-    lid.type = 'lowpass'
-    lid.frequency.value = 9000
-    lid.connect(bed)
+    const music = soothe(desk, {
+      root: HOME,
+      chords: [
+        [0, 7, 10, 14],
+        [-4, 3, 7, 14],
+        [-7, 5, 8, 15],
+        [-5, 2, 10, 14],
+      ],
+      slow: 10,
+      gain: 0.046,
+      hum: 0.055,
+      air: 0,
+      scale: minor5,
+      flute: { gain: 0.042, rest: [12, 24] },
+      glow: { gain: 0.016, rest: [4, 9] },
+      open: 0.5,
+    })
+    const wind = breeze(desk, { gain: 0.06 }, 380)
 
     const follow = setInterval(() => {
       const now = ctx.currentTime
       const { busy, grain, depth } = live
       const [freq, q, gain] = ground[grain]
-      engine.gain.setTargetAtTime(0.05 + busy * 0.3, now, 0.12)
-      muffle.frequency.setTargetAtTime(180 + busy * 520, now, 0.15)
+      engine.gain.setTargetAtTime(0.02 + busy * 0.15, now, 0.2)
+      muffle.frequency.setTargetAtTime(130 + busy * 170, now, 0.2)
       motors.forEach((osc, i) => osc.frequency.setTargetAtTime([46, 69.4, 92.5][i] * (0.72 + busy * 0.5), now, 0.2))
-      chug.frequency.setTargetAtTime(7 + busy * 11, now, 0.2)
-      band.frequency.setTargetAtTime(freq * (0.85 + Math.random() * 0.3), now, 0.06)
+      chug.frequency.setTargetAtTime(5 + busy * 6, now, 0.3)
+      band.frequency.setTargetAtTime(freq * (0.85 + Math.random() * 0.3), now, 0.16)
       band.Q.setTargetAtTime(q, now, 0.2)
-      gritLevel.gain.setTargetAtTime(busy * gain * 0.8, now, 0.08)
+      gritLevel.gain.setTargetAtTime(busy * gain * 0.62, now, 0.16)
       const deep = portion(Math.log(1 + depth), 3, 15.6)
-      rumbleLevel.gain.setTargetAtTime(deep * 0.5, now, 0.5)
-      lid.frequency.setTargetAtTime(9000 * (1 - deep) ** 2 + 820, now, 0.6)
-      if (busy > 0.3 && (grain === 'facets' || grain === 'crystal') && Math.random() < 0.2) bell(desk, { freq: between(Math.random, 1500, 3600), gain: 0.022, pan: between(Math.random, -0.6, 0.6), room: 0.7 }, 0.5)
+      rumbleLevel.gain.setTargetAtTime(deep * 0.32, now, 0.8)
+      music.open(lerp(0.55, 0.16, deep), 3)
+      music.shift(-Math.round(deep * 5))
+      wind.gain.setTargetAtTime(depth < 4 ? 0.06 : 0, now, 0.8)
+      if (busy > 0.3 && (grain === 'facets' || grain === 'crystal') && Math.random() < 0.1) glow(desk, { freq: degree(HOME + 24, minor5, Math.floor(Math.random() * 6)), length: between(Math.random, 1, 2.4), gain: 0.012, pan: between(Math.random, -0.6, 0.6), room: 0.9 }, 0.12)
       if ((grain === 'liquid' || grain === 'sea') && Math.random() < 0.3) {
         const at = between(Math.random, 150, grain === 'sea' ? 700 : 330)
-        tone(desk, { freq: at, to: at * 2.1, gain: 0.05, attack: 0.01, decay: 0.09, pan: between(Math.random, -0.7, 0.7), room: 0.4 })
+        tone(desk, { freq: at, to: at * 2.1, gain: 0.04, attack: 0.016, decay: 0.12, pan: between(Math.random, -0.7, 0.7), room: 0.5 })
       }
     }, 90)
 
-    const stops = [
-      everyBeat(desk, () => 0.148, (when, count) => {
-        const step = count % 64
-        const { busy, rising } = live
-        if (busy < 0.12) return
-        const shift = root + (rising ? 5 : 0)
-        if (step % 8 === 0) pluck(desk, { freq: degree(shift - 12, minor5, [0, 0, 3, 2, 0, 0, 4, 3][step / 8]), when, gain: 0.34, out: lid }, 0.994, 0.3)
-        const note = tune[step]
-        if (note !== null) {
-          const freq = degree(shift, minor5, note + 2)
-          tone(desk, { freq, when, gain: 0.105, attack: 0.002, decay: 0.24, room: 0.3, out: lid })
-          tone(desk, { freq: freq * 4, when, gain: 0.02, attack: 0.001, decay: 0.05, room: 0.2, out: lid })
-        }
-        if (step % 8 === 0) madal(desk, 'low', { when, gain: 0.24, out: lid })
-        else if (step % 8 === 4) madal(desk, 'slap', { when, gain: 0.16, out: lid })
-        else if (step % 16 === 6 || step % 16 === 11 || step % 16 === 14) madal(desk, 'high', { when, gain: 0.14, out: lid })
-      }),
-      everyBeat(
-        desk,
-        () => 9,
-        (when, count) => pad(desk, [[0, 7, 12], [-4, 3, 8], [-2, 5, 10]][count % 3].map((step) => 440 * 2 ** ((root + step) / 12)), { when, gain: 0.05, length: 11, dark: 480, room: 0.4, out: lid }),
-        1,
-      ),
-      // Birds, while the sky is near.
-      everyBeat(desk, () => between(Math.random, 0.7, 2.2), (when) => {
-        if (live.depth > 3) return
-        const freq = between(Math.random, 2300, 3700)
-        const pan = between(Math.random, -0.8, 0.8)
-        for (let i = 0; i < 3; i++) tone(desk, { freq: freq * (1 + i * 0.05), to: freq * 1.25, when: when + i * 0.12, attack: 0.01, decay: 0.07, gain: 0.02, pan, room: 0.5, out: bed })
-      }),
-    ]
+    // Birds, while the sky is near.
+    const birds = everyBeat(
+      desk,
+      () => between(Math.random, 5, 11),
+      (_, count) => {
+        if (live.depth < 4 && count) bird(desk, pick(Math.random, ['dove', 'thrush', 'warbler'] as const), { gain: 0.014 })
+      },
+    )
     return () => {
       clearInterval(follow)
-      stops.forEach((stop) => stop())
+      birds()
+      music.stop()
+      wind.stop()
       for (const node of [...motors, chug, grit, rumble]) node.stop()
-      for (const node of [engine, chugged, rumbleLevel, lid]) node.disconnect()
+      for (const node of [engine, chugged, rumbleLevel]) node.disconnect()
     }
   })
 
 export const found = (order: number) =>
   play((desk) => {
-    ;[0, 2, 4].forEach((step, i) => bell(desk, { freq: degree(-9, minor5, step + (order % 3)), gain: 0.1, room: 0.5, when: desk.ctx.currentTime + i * 0.07 }, 1.1))
+    ;[0, 2, 4].forEach((step, i) => mellow(desk, { freq: degree(HOME + 12, minor5, step + (order % 3)), gain: 0.075, room: 0.7, when: desk.ctx.currentTime + i * 0.14 }, 1.7))
   })
 
 export const turnOver = () =>
   play((desk) => {
     const now = desk.ctx.currentTime
-    ;[0, 7, 12, 19, 24].forEach((step, i) => tone(desk, { freq: 110 * 2 ** (step / 12), gain: 0.12, attack: 0.5, decay: 3.2, when: now + i * 0.12, room: 0.9 }))
-    hiss(desk, { colour: 'pink', freq: 300, to: 2600, attack: 0.8, decay: 1.4, gain: 0.09, room: 0.8 })
+    ;[0, 7, 12, 19, 24].forEach((step, i) => breathe(desk, { freq: 110 * 2 ** (step / 12), gain: 0.09, length: 6, when: now + i * 0.2, room: 0.9 }, 0.3))
+    hiss(desk, { colour: 'pink', freq: 220, to: 900, attack: 1.2, decay: 2, gain: 0.08, room: 0.8 })
   })
 
 export const burstOut = (sea: boolean) =>
   play((desk) => {
     const now = desk.ctx.currentTime
-    hiss(desk, { colour: 'white', filter: sea ? 'lowpass' : 'bandpass', freq: sea ? 5200 : 900, to: sea ? 500 : 300, attack: 0.01, decay: sea ? 1.7 : 0.7, gain: 0.34, room: 0.5 })
-    tone(desk, { freq: 150, to: 46, gain: 0.36, attack: 0.004, decay: 0.5 })
-    ;[0, 2, 4, 5, 7].forEach((step, i) => flute(desk, { freq: degree(-9, minor5, step + 2), when: now + 0.35 + i * 0.17, gain: 0.1, room: 0.5 }, i === 4 ? 1.6 : 0.16))
+    hiss(desk, { colour: 'pink', filter: 'lowpass', freq: sea ? 2600 : 900, to: sea ? 420 : 260, attack: 0.03, decay: sea ? 2.2 : 0.9, gain: 0.36, room: 0.5 })
+    tone(desk, { freq: 120, to: 46, gain: 0.3, attack: 0.01, decay: 0.6 })
+    ;[-12, 0, 7, 15, 19].forEach((step, i) => breathe(desk, { freq: semitone(HOME + step), when: now + 0.3 + i * 0.16, length: 8, gain: 0.055, room: 0.6 }, 0.24))
+    bansuri(desk, [[2, 0.4], [3, 0.4], [5, 1.6], [4, 0.5], [5, 0.5], [7, 2.8]].map(([step, long]) => [degree(HOME + 12, minor5, step), long] as const), { when: now + 0.7, gain: 0.055, room: 0.8 })
   })
 
 export const whaleSong = () =>

@@ -25,6 +25,34 @@ function spent(ms: number) {
   return seconds < 60 ? `${seconds} second${seconds === 1 ? '' : 's'}` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`
 }
 
+const distance = (metres: number) => (metres < 1000 ? `${whole.format(metres)} m` : metres < 100000 ? `${(metres / 1000).toFixed(1)} km` : `${whole.format(metres / 1000)} km`)
+
+/** Cubic metres in a truckload and in the Great Pyramid, and in a metre of a tunnel 4 m wide. */
+const TRUCK = 10
+const PYRAMID = 2.6e6
+const TUNNEL = Math.PI * 4
+
+function dirt(along: number) {
+  const dug = along * TUNNEL
+  if (dug < TRUCK * 1.5) return 'about one truckload of earth'
+  if (dug < PYRAMID / 10) return `${whole.format(dug / TRUCK)} truckloads of earth`
+  const pyramids = dug / PYRAMID
+  return `enough earth for ${pyramids < 10 ? Number(pyramids.toFixed(1)) : whole.format(pyramids)} Great Pyramids`
+}
+
+/** What the hole looks like from far away. */
+function fromAfar({ depth, rising }: Now) {
+  const km = depth / 1000
+  if (rising) return 'You’re past the middle. The quickest way out is now the other side.'
+  if (km < 1) return 'The real hole is 4 m wide. You couldn’t see it from here, so it’s drawn much bigger.'
+  if (km < 35) return 'If the Earth were an apple, you’d still be in the skin.'
+  if (km < 250) return 'You’re through the crust. Everybody who ever lived did it on that thin line at the top.'
+  if (km < 660) return 'The space station is about 400 km up. You’ve gone about as far, the other way.'
+  if (km < 2890) return 'All this rock is the mantle. It’s most of the planet.'
+  if (km < 5150) return 'The core is a bit wider than Mars, and you’re inside it.'
+  return 'The solid middle is about 70% as wide as the Moon.'
+}
+
 function Search({ onPick }: { onPick: (place: Place) => void }) {
   const [text, setText] = useState('')
   const [places, setPlaces] = useState<Place[]>(cities)
@@ -79,6 +107,11 @@ export default function App() {
   const press = useRef<HTMLElement>(null)
   const weight = useRef<HTMLElement>(null)
   const start = useRef(0)
+  // What the words say while you're looking at the whole planet.
+  const wideTitle = useRef<HTMLHeadingElement>(null)
+  const wideText = useRef<HTMLParagraphElement>(null)
+  const wideDirt = useRef<HTMLParagraphElement>(null)
+  const otherEnd = useRef('')
 
   const [home, setHome] = useState<Place>(() => recall<Place | null>('dig-home', null) ?? guessHome())
   const [run, setRun] = useState(0)
@@ -90,6 +123,7 @@ export default function App() {
   const [near, setNear] = useState<{ town: Place; away: number } | null>(null)
   const [searching, setSearching] = useState(false)
   const [shared, setShared] = useState('')
+  const [far, setFar] = useState(false)
 
   const exit = useMemo(() => otherSide(home), [home])
   useEffect(() => sound.startSound(), [])
@@ -103,8 +137,20 @@ export default function App() {
   }, [exit])
 
   useEffect(() => {
+    otherEnd.current = exit.dry ? (near?.town.name ?? 'The other side') : exit.name.replace(/^the /, '')
+  }, [exit, near])
+
+  useEffect(() => {
+    scene.current?.look(far)
+  }, [far, exit, run])
+
+  useEffect(() => {
     let up = false
     let shown = ''
+    let later = 0
+    const say = (element: HTMLElement | null, words: string) => {
+      if (element && element.textContent !== words) element.textContent = words
+    }
     const frame = (now: Now) => {
       Object.assign(sound.live, now)
       const text = now.depth < 10 ? now.depth.toFixed(1) : whole.format(now.depth)
@@ -116,12 +162,18 @@ export default function App() {
         press.current!.textContent = pressure(squeeze(now.depth, now.underSea))
         weight.current!.textContent = `${Math.round((pull(now.depth) / 9.82) * 100)}%`
       }
+      if (wideTitle.current) {
+        const share = (now.along / 12742000) * 100
+        say(wideTitle.current, now.along < 1 ? 'You haven’t started yet' : `You’ve dug ${distance(now.along)}`)
+        say(wideText.current, now.along < 1 ? `It’s 12,742 km from ${home.name} to the other side.` : fromAfar(now))
+        say(wideDirt.current, now.along < 1 ? '' : `${share < 0.1 ? 'Less than 0.1%' : `${share < 10 ? share.toFixed(1) : whole.format(share)}%`} of the way, and ${dirt(now.along)}`)
+      }
       if (now.rising !== up) {
         up = now.rising
         setRising(up)
       }
     }
-    const made = createScene(canvas.current!, hole.current!, !exit.dry, {
+    const made = createScene(canvas.current!, hole.current!, { home, exit: () => otherEnd.current, seaside: !exit.dry }, {
       frame,
       stop(next) {
         setTold(next)
@@ -133,6 +185,8 @@ export default function App() {
         setTook(performance.now() - start.current)
         setDigging(false)
         sound.burstOut(!exit.dry)
+        // Then step back to see what was done.
+        later = setTimeout(() => setFar(true), 2600)
       },
     })
     scene.current = made
@@ -143,10 +197,11 @@ export default function App() {
     skip()
     addEventListener('hashchange', skip)
     return () => {
+      clearTimeout(later)
       removeEventListener('hashchange', skip)
       made.dispose()
     }
-  }, [exit, run])
+  }, [home, exit, run])
 
   // Hold to dig, or tap once to keep digging and tap again to stop.
   const held = useRef({ since: 0, was: false })
@@ -195,7 +250,25 @@ export default function App() {
     }
   })
 
+  // Scroll, pinch or press + and − to step back and come close again.
+  const fingers = useRef(new Map<number, [number, number]>())
+  const apart = useRef(0)
+  const spread = () => {
+    const [a, b] = [...fingers.current.values()]
+    return b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : 0
+  }
+  useEffect(() => {
+    const onKey = ({ key, target }: KeyboardEvent) => {
+      if ((target as HTMLElement).closest('dialog, input')) return
+      if (key === '-' || key === '_') setFar(true)
+      if (key === '+' || key === '=') setFar(false)
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [])
+
   function reset(place = home) {
+    setFar(false)
     setTold(null)
     setDigging(false)
     setBegun(false)
@@ -210,26 +283,65 @@ export default function App() {
   }
 
   const where = exit.dry ? (near ? `near ${near.town.name}, ${near.town.where ?? country(near.town.code)}` : 'on dry land') : `in ${exit.name}`
+  const lift = (event: React.PointerEvent) => {
+    fingers.current.delete(event.pointerId)
+    apart.current = 0
+    up()
+  }
   const hold = {
     onPointerDown: (event: React.PointerEvent) => {
       if (event.button !== 0) return
       event.currentTarget.setPointerCapture(event.pointerId)
-      down()
+      fingers.current.set(event.pointerId, [event.clientX, event.clientY])
+      apart.current = spread()
+      // A second finger means a pinch, not digging.
+      if (!apart.current) down()
+      else if (held.current.since) {
+        held.current.since = 0
+        set(held.current.was)
+      }
     },
-    onPointerUp: up,
-    onPointerCancel: up,
+    onPointerMove: (event: React.PointerEvent) => {
+      if (!fingers.current.has(event.pointerId)) return
+      fingers.current.set(event.pointerId, [event.clientX, event.clientY])
+      const now = spread()
+      if (!apart.current || !now) return
+      if (now < apart.current * 0.8) setFar(true)
+      if (now > apart.current * 1.25) setFar(false)
+    },
+    onPointerUp: lift,
+    onPointerCancel: lift,
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
   }
 
   return (
     <div className="page">
-      <canvas ref={canvas} {...(took ? {} : hold)} aria-hidden="true" />
-      <Bar name="Dig" />
+      <canvas
+        ref={canvas}
+        {...hold}
+        onWheel={({ deltaY }) => {
+          if (Math.abs(deltaY) > 12) setFar(deltaY > 0)
+        }}
+        aria-hidden="true"
+      />
+      <Bar name="Dig">
+        <button type="button" className="zoom" aria-pressed={far} onClick={() => setFar(!far)}>
+          <Icon name={far ? 'zoomIn' : 'zoomOut'} />
+          {far ? 'Zoom in' : 'Zoom out'}
+        </button>
+      </Bar>
 
-      <main>
+      <main data-end={took > 0 || undefined}>
         <div className="hole" ref={hole} />
 
-        {!took && (
+        {!took && far && (
+          <div className="caption wide">
+            <h2 ref={wideTitle} />
+            <p ref={wideText} />
+            <p className="at" ref={wideDirt} />
+          </div>
+        )}
+        {!took && !far && (
           <div className="caption" data-side={told?.side ?? 0} key={told?.id ?? 'start'}>
             {told ? (
               <>
@@ -263,14 +375,11 @@ export default function App() {
                   The nearest town is {near.town.name}, {near.town.where ?? country(near.town.code)}, {whole.format(near.away)} km away.{' '}
                 </>
               )}
-              You dug through the whole planet in {spent(took)}.
+              You dug through the whole planet in {spent(took)}, and took out {dirt(12742000)}.
             </p>
             <div className="actions">
               <button type="button" className="go" onClick={() => reset()}>
                 Dig again
-              </button>
-              <button type="button" className="plain" onClick={() => setSearching(true)}>
-                From somewhere else
               </button>
               <button
                 type="button"
@@ -281,6 +390,9 @@ export default function App() {
                 }}
               >
                 <Icon name={shared ? 'check' : 'share'} /> {shared || 'Share'}
+              </button>
+              <button type="button" className="plain" onClick={() => setSearching(true)}>
+                Somewhere else
               </button>
             </div>
           </section>

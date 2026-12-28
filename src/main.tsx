@@ -1,4 +1,5 @@
 import '@fontsource-variable/big-shoulders/index.css'
+import './kit/older.ts'
 import './kit/kit.css'
 import './app.css'
 import { StrictMode } from 'react'

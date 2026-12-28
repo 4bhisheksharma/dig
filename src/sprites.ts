@@ -33,19 +33,24 @@ function dot(pen: Pen, colour: string, x: number, y: number, r: number, squash =
 }
 
 const worm: Draw = (pen, t) => {
-  fill(pen, '#2a190e', 'M-62 8C-60-16-30-22 0-18s60-6 62 12-24 26-58 24S-64 26-62 8Z')
-  for (const [width, colour] of [
-    [15, '#c9705f'],
-    [9, '#ec9c86'],
-  ] as const) {
+  fill(pen, '#20130b', 'M-62 8C-60-16-30-22 0-18s60-6 62 12-24 26-58 24S-64 26-62 8Z')
+  // Rings from the tail to the head, each lit from above.
+  const rings = 46
+  for (let i = 0; i <= rings; i++) {
+    const at = i / rings
+    const x = -47 + at * 94
+    const y = Math.sin(at * 8.4 + t * 1.7) * 7 + 2
+    const r = 7.4 * Math.min(1, (0.35 + at * 5) * 0.8, 0.5 + (1 - at) * 6)
+    const saddle = at > 0.66 && at < 0.78
+    const skin = pen.createLinearGradient(0, y - r, 0, y + r)
+    skin.addColorStop(0, saddle ? '#ffd9c4' : i % 2 ? '#f0b09c' : '#e59f8b')
+    skin.addColorStop(0.45, saddle ? '#eda68f' : i % 2 ? '#d07f6d' : '#c47361')
+    skin.addColorStop(1, '#7f3f37')
+    pen.fillStyle = skin
     pen.beginPath()
-    for (let i = 0; i <= 24; i++) {
-      const x = -44 + i * 3.6
-      pen.lineTo(x, Math.sin(i * 0.5 + t * 2.2) * 7 + 1)
-    }
-    line2(pen, colour, width)
+    pen.ellipse(x, y, 2.6, r * (saddle ? 1.08 : 1), 0, 0, TAU)
+    pen.fill()
   }
-  dot(pen, '#f6bba6', 2, Math.sin(6.4 + t * 2.2) * 7 + 1, 8)
 }
 function line2(pen: Pen, colour: string, width: number) {
   pen.strokeStyle = colour
@@ -207,16 +212,32 @@ const kola: Draw = (pen, t) => {
 }
 
 const magma: Draw = (pen, t) => {
-  const breathe = 1 + Math.sin(t * 1.6) * 0.04
+  const breathe = 1 + Math.sin(t * 1.3) * 0.03
+  const glow = pen.createRadialGradient(0, 4, 10, 0, 4, 112)
+  glow.addColorStop(0, 'rgb(255 130 30 / 0.75)')
+  glow.addColorStop(1, 'rgb(255 90 10 / 0)')
+  pen.fillStyle = glow
+  pen.fillRect(-112, -108, 224, 224)
+  // Melt creeps along the cracks before it finds a way up.
+  const cracks = 'M-6-50C-14-78 8-92-2-128M30-30C52-44 50-62 72-74M-44 20C-68 14-74 30-96 22M34 36C52 48 48 62 70 74M-24 44C-34 62-26 74-40 92'
+  line(pen, '#8c1f08', 9, cracks)
+  line(pen, '#ff7a1c', 4.5, cracks)
+  line(pen, '#ffd873', 1.6, cracks)
   pen.save()
   pen.scale(breathe, 2 - breathe)
-  fill(pen, '#e2401a', 'M0-92C10-56 40-40 48-6S28 54 0 54-54 30-48-6-10-56 0-92Z')
-  fill(pen, '#ff8a1e', 'M2-62C8-36 30-26 35 0S20 42 0 42-40 24-35 0-6-36 2-62Z')
-  fill(pen, '#ffd24a', 'M2-24C6-10 18-4 20 10S12 32 0 32-23 22-20 10-2-10 2-24Z')
+  const pool = 'M-10-62C12-60 14-38 32-32 58-20 58 18 36 36 14 58-26 58-46 36-64 14-46-12-32-24-22-34-28-60-10-62Z'
+  const melt = pen.createRadialGradient(-4, 8, 4, 0, 4, 62)
+  melt.addColorStop(0, '#fff6c4')
+  melt.addColorStop(0.35, '#ffcf4d')
+  melt.addColorStop(0.7, '#ff7a1c')
+  melt.addColorStop(1, '#b32a0a')
+  pen.fillStyle = melt
+  pen.fill(shape(pool))
+  line(pen, 'rgb(120 22 4 / 0.55)', 3, pool)
   pen.restore()
-  for (let i = 0; i < 5; i++) {
-    const at = (t * 0.35 + i / 5) % 1
-    dot(pen, `rgb(255 214 96 / ${1 - at})`, Math.sin(i * 9) * 24, 30 - at * 96, 4 * (1 - at) + 1)
+  for (let i = 0; i < 7; i++) {
+    const at = (t * 0.22 + i / 7) % 1
+    dot(pen, `rgb(255 246 190 / ${0.8 * Math.sin(at * Math.PI)})`, Math.sin(i * 9) * 26, 34 - at * 70, 1.6 + (i % 3))
   }
 }
 
@@ -394,42 +415,3 @@ export function drawMachine(pen: Pen, spin: number, busy: number, t: number) {
   pen.restore()
 }
 
-/** Grass, a house and a tree: the place where you start, or where you come out if there is land. */
-export function drawSurface(pen: Pen, t: number, reach: number) {
-  const hills = (y: number, height: number, p: number, colour: string) => {
-    pen.fillStyle = colour
-    pen.beginPath()
-    pen.moveTo(-reach, 6)
-    for (let x = -reach; x <= reach; x += 24) pen.lineTo(x, y - height * (0.5 + 0.5 * Math.sin(x * 0.0052 + p)) - height * 0.35 * Math.sin(x * 0.013 + p * 3))
-    pen.lineTo(reach, 6)
-    pen.fill()
-  }
-  hills(-44, 96, 1.2, '#8fc3a8')
-  hills(-22, 58, 3.4, '#63a578')
-  // Left: a brick house. Right: a tree. The middle stays clear for the hole.
-  pen.save()
-  pen.translate(-152, 0)
-  fill(pen, '#b5482f', 'M-46 0V-62H46V0Z')
-  fill(pen, '#9c3b25', 'M10 0V-62H46V0Z')
-  fill(pen, '#4b2a1a', 'M-62-58 0-104 62-58Z')
-  fill(pen, '#6b3d25', 'M-62-58 0-104 14-94-34-58Z')
-  fill(pen, '#2c1a12', 'M-10 0V-34H10V0Z')
-  fill(pen, '#ffe19a', 'M-36-46H-18V-28H-36ZM20-46H38V-28H20Z')
-  line(pen, '#2c1a12', 2, 'M-27-46V-28M-36-37H-18M29-46V-28M20-37H38')
-  pen.restore()
-  pen.save()
-  pen.translate(150, 0)
-  fill(pen, '#6b4526', 'M-7 2 -4-54H5L8 2Z')
-  const sway = Math.sin(t * 0.8) * 2
-  dot(pen, '#3b7d44', -18 + sway, -66, 27)
-  dot(pen, '#3b7d44', 22 + sway, -70, 25)
-  dot(pen, '#4f9a55', 0 + sway, -90, 31)
-  dot(pen, '#6bb56a', -8 + sway, -98, 15)
-  pen.restore()
-  pen.fillStyle = '#4c9148'
-  pen.beginPath()
-  pen.moveTo(-reach, 10)
-  for (let x = -reach; x <= reach; x += 9) pen.lineTo(x, -7 - ((Math.abs(x * 7) % 5) + (Math.round(x / 9) % 2) * 5))
-  pen.lineTo(reach, 10)
-  pen.fill()
-}

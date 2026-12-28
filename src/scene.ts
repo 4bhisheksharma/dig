@@ -1,13 +1,18 @@
-import { eachFrame, fitCanvas } from './kit/frame.ts'
-import { between, clamp, ease, lerp, portion, smooth } from './kit/maths.ts'
-import { depthAt, down, END, land, MIDDLE, ocean, up, type Grain, type Layer } from './planet.ts'
-import { drawMachine, drawSprite, drawSurface } from './sprites.ts'
+import { paintGlobe, type Globe } from './globe.ts'
+import { calm, eachFrame, fitCanvas } from './kit/frame.ts'
+import { between, clamp, ease, lerp, portion, seeded, smooth } from './kit/maths.ts'
+import { paintRelief } from './kit/scenery.ts'
+import { CORE, depthAt, down, END, land, MIDDLE, ocean, up, type Grain, type Layer } from './planet.ts'
+import { drawMachine, drawSprite } from './sprites.ts'
 import { goingDown, goingUp, middle, upToLand, upToSea, type Stop } from './stops.ts'
+import { drawClouds, drawSurface } from './surface.ts'
 import { tile } from './tiles.ts'
 
 export interface Now {
   /** Metres below the nearer surface. */
   depth: number
+  /** Metres dug since the start. */
+  along: number
   /** Past the middle, so heading up. */
   rising: boolean
   layer: string
@@ -35,8 +40,21 @@ interface Mark extends Told {
 const TUNNEL = 40
 /** From the tip of the drill to the middle of the machine, which everything turns around. */
 const BACK = 74
+/** How big the machine is drawn next to a planet of some radius. */
+const digger = (R: number) => clamp(R / 1150, 0.17, 0.3)
 
-export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seaside: boolean, tell: { frame: (now: Now) => void; stop: (stop: Told) => void; out: () => void }) {
+interface Trip {
+  home: { name: string; lat: number; lng: number }
+  /** What to call the other end. */
+  exit: () => string
+  /** Whether it is under the sea. */
+  seaside: boolean
+}
+
+const SPACE = '#0b0f24'
+const STARS = Array.from({ length: 190 }, ((random) => () => [random(), random(), 0.5 + random() ** 3 * 1.4, 0.25 + random() * 0.7])(seeded('stars')))
+
+export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, { home, exit, seaside }: Trip, tell: { frame: (now: Now) => void; stop: (stop: Told) => void; out: () => void }) {
   const pen = canvas.getContext('2d')!
   let width = 0
   let height = 0
@@ -48,8 +66,14 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
   let out = 0
   let done = false
   let told = 0
+  /** 0 beside the digger, 1 far enough back to see the whole planet. */
+  let zoom = 0
+  let away = false
+  let globe: Globe | undefined
+  /** How far it has come to rest at the other end, from 0 to 1. */
+  let settled = 0
 
-  const far = seaside ? ocean : land
+  const other = seaside ? ocean : land
   const floor = seaside ? END - up(ocean[0].to) : END
   const marks: Mark[] = []
   const add = (stop: Stop, at: number) => {
@@ -60,6 +84,8 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
   add({ ...middle, depth: 6371000 }, MIDDLE)
   for (const stop of [...goingUp, ...(seaside ? upToSea : upToLand)]) add(stop, END - up(stop.depth))
 
+  /** Light and shade over the rock, so that it doesn't look flat. */
+  let bumps: CanvasPattern | null = null
   const patterns = new Map<Grain, CanvasPattern>()
   const patternOf = (grain: Exclude<Grain, 'sea'>) => {
     let pattern = patterns.get(grain)
@@ -75,7 +101,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     bands.push({ ...layer, from: edge, until, flipped: false })
     edge = until
   }
-  const back = far.map((layer, i) => ({ ...layer, from: Math.max(MIDDLE, END - up(layer.to)), until: END - (i ? up(far[i - 1].to) : 0), flipped: true })).reverse()
+  const back = other.map((layer, i) => ({ ...layer, from: Math.max(MIDDLE, END - up(layer.to)), until: END - (i ? up(other[i - 1].to) : 0), flipped: true })).reverse()
   bands.push(...back)
 
   const bits: Array<{ x: number; y: number; vx: number; vy: number; r: number; life: number; colour: string }> = []
@@ -84,7 +110,24 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     width = w
     height = h
     ratio = r
+    globe?.stop()
+    globe = paintGlobe(Math.round(Math.min(1000, 2.1 * layout().R * r)), home)
   })
+
+  /** Where the digger goes when it is close, and where the planet goes when it is far. */
+  function layout() {
+    const box = hole.getBoundingClientRect()
+    const page = canvas.getBoundingClientRect()
+    const cx = box.left - page.left + box.width / 2
+    const cy = box.top - page.top + box.height / 2
+    // Words stand beside the planet on a wide screen. Above it there has to be room for the digger and a name.
+    const shift = box.width >= 800 && width > height ? Math.min(170, width * 0.12) : 0
+    const rough = Math.min(box.height / 2 - 48, width / 2 - 22)
+    const above = 30 + Math.max(0, 148 * digger(rough) - (how().along / CORE) * rough)
+    const below = 28 + 34 * settled
+    const R = Math.max(60, Math.min((box.height - above - below) / 2, width / 2 - 22))
+    return { cx, cy, gx: cx - shift, gy: cy + (above - below) / 2, R, high: box.height }
+  }
 
   const bandAt = (at: number) => bands.find((band) => at < band.until) ?? bands[bands.length - 1]
 
@@ -109,6 +152,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     pen.closePath()
     pen.fill()
     if (band.grain === 'sea') return
+    const relief = band.grain === 'liquid' ? null : (bumps ??= pen.createPattern(paintRelief(512, { seed: 3, folds: 3, sharp: 0.45, deep: 0.62, shade: [24, 10, 6] }), 'repeat'))
     pen.save()
     pen.clip()
     pen.globalAlpha = Math.min(1, band.strength)
@@ -125,6 +169,11 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
       }
     } else {
       if (band.grain === 'deep') pattern.setTransform(new DOMMatrix().scale(1.35))
+      pen.fillRect(-reach, from, reach * 2, until - from)
+    }
+    if (relief) {
+      pen.globalAlpha = 0.5
+      pen.fillStyle = relief
       pen.fillRect(-reach, from, reach * 2, until - from)
     }
     pen.restore()
@@ -162,46 +211,149 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     pen.restore()
   }
 
-  function sky(from: number, until: number, reach: number, colours: [string, string]) {
-    const paint = pen.createLinearGradient(0, from, 0, until)
-    paint.addColorStop(0, colours[0])
-    paint.addColorStop(1, colours[1])
+  /** From the haze at the horizon up to where there is no air left. `sign` says which way is up. */
+  function sky(ground: number, sign: number, reach: number) {
+    const paint = pen.createLinearGradient(0, ground, 0, ground + sign * 5200)
+    for (const [at, colour] of [[0, '#fbf0d8'], [0.03, '#dff0ee'], [0.09, '#8fcdec'], [0.2, '#4a9fdc'], [0.5, '#1c4f9c'], [1, SPACE]] as const) paint.addColorStop(at, colour)
     pen.fillStyle = paint
-    pen.fillRect(-reach, Math.min(from, until), reach * 2, Math.abs(until - from))
-  }
-
-  function clouds(t: number) {
-    pen.fillStyle = 'rgb(255 255 255 / 0.85)'
-    for (const [x, h, k, pace] of [
-      [-250, 250, 1, 5],
-      [60, 330, 1.3, 3.4],
-      [310, 215, 0.8, 6],
-    ]) {
-      const at = ((x + t * pace + 700) % 1400) - 700
-      for (const [dx, dy, r] of [
-        [0, 0, 26],
-        [30, -8, 32],
-        [62, 2, 24],
-      ]) {
-        pen.beginPath()
-        pen.arc(at + dx * k, -h + dy * k, r * k, 0, 7)
-        pen.fill()
-      }
-    }
+    pen.fillRect(-reach, sign < 0 ? ground - reach * 2 : ground, reach * 2, reach * 2)
   }
 
   function draw(t: number) {
-    const box = hole.getBoundingClientRect()
-    const page = canvas.getBoundingClientRect()
-    const cx = box.left - page.left + box.width / 2
-    const cy = box.top - page.top + box.height / 2
-    const k = clamp(Math.min(width / 420, box.height / 330), 0.66, 1.35)
-    // The picture turns over in the middle of the Earth, because that is where up and down swap.
-    const turn = Math.PI * smooth(portion(y, MIDDLE - 210, MIDDLE + 210))
+    const at = layout()
+    const z = smooth(zoom)
+    const near = 1 - portion(z, 0.3, 0.5)
+    if (near > 0) drawNear(t, at, z)
+    else {
+      pen.setTransform(ratio, 0, 0, ratio, 0, 0)
+      pen.fillStyle = SPACE
+      pen.fillRect(0, 0, width, height)
+    }
+    if (near < 1) {
+      pen.globalAlpha = 1 - near
+      drawFar(t, at, z)
+      pen.globalAlpha = 1
+    }
+  }
+
+  /** The whole planet with a slice cut out, and the tunnel down the middle of it. */
+  function drawFar(t: number, { cx, cy, gx, gy, R }: ReturnType<typeof layout>, z: number) {
+    const shown = pen.globalAlpha
+    const { along } = how()
+    const at = -R + (along / CORE) * R
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0)
+    pen.fillStyle = SPACE
+    pen.fillRect(0, 0, width, height)
+    pen.fillStyle = '#fff'
+    for (const [x, y, size, bright] of STARS) {
+      pen.globalAlpha = shown * bright
+      pen.fillRect(x * width, y * height, size, size)
+    }
+    pen.globalAlpha = shown
+    pen.translate(lerp(cx, gx, z), lerp(cy, gy, z))
+    // Home is always at the top from here, even if the digger thinks otherwise.
+    pen.rotate(heading() * (1 - z))
+    const grow = Math.exp(Math.log(7) * (1 - z))
+    pen.scale(grow, grow)
+    pen.translate(0, -at * (1 - z))
+
+    const air = pen.createRadialGradient(0, 0, R * 0.97, 0, 0, R * 1.1)
+    air.addColorStop(0, 'rgb(120 190 255 / 0.6)')
+    air.addColorStop(0.3, 'rgb(90 160 255 / 0.2)')
+    air.addColorStop(1, 'rgb(90 160 255 / 0)')
+    pen.fillStyle = air
+    pen.beginPath()
+    pen.arc(0, 0, R * 1.1, 0, 7)
+    pen.fill()
+    if (globe) {
+      const size = R / globe.radius
+      pen.drawImage(globe.picture, -size / 2, -size / 2, size, size)
+    }
+
+    // Still to dig, and dug. A real one would be far too thin to see.
+    const wide = Math.max(3.4, R * 0.019)
+    pen.lineCap = 'butt'
+    pen.strokeStyle = 'rgb(30 10 4 / 0.55)'
+    pen.lineWidth = Math.max(1.4, wide * 0.3)
+    pen.setLineDash([wide, wide * 1.5])
+    pen.beginPath()
+    pen.moveTo(0, at)
+    pen.lineTo(0, R)
+    pen.stroke()
+    pen.setLineDash([])
+    for (const [colour, width] of [['#fff1c9', wide + 2.4], ['#26120a', wide]] as const) {
+      pen.strokeStyle = colour
+      pen.lineWidth = width
+      pen.beginPath()
+      pen.moveTo(0, -R - 1)
+      pen.lineTo(0, at)
+      pen.stroke()
+    }
+
+    const size = digger(R)
+    const pulse = (t * 0.7) % 1
+    pen.strokeStyle = `rgb(255 214 92 / ${0.8 * (1 - pulse)})`
+    pen.lineWidth = 2
+    pen.beginPath()
+    pen.arc(0, at - 70 * size, 12 + pulse * 22, 0, 7)
+    pen.stroke()
+    // Something dark behind it, or it would be lost against the core.
+    if (along > 60000 && !done) {
+      const shade = pen.createRadialGradient(0, at - 62 * size, 2, 0, at - 62 * size, 100 * size)
+      shade.addColorStop(0, 'rgb(28 10 4 / 0.85)')
+      shade.addColorStop(0.6, 'rgb(28 10 4 / 0.6)')
+      shade.addColorStop(1, 'rgb(28 10 4 / 0)')
+      pen.fillStyle = shade
+      pen.beginPath()
+      pen.arc(0, at - 62 * size, 100 * size, 0, 7)
+      pen.fill()
+    }
+    pen.save()
+    pen.translate(0, at + (done ? 90 * size : 0))
+    pen.scale(size, size)
+    drawMachine(pen, spin, clamp(speed / 300), t)
+    pen.restore()
+
+    // Names, once it has stopped moving.
+    const names = portion(z, 0.86, 1)
+    if (!names) return
+    pen.globalAlpha = shown * names
+    pen.textBaseline = 'middle'
+    const write = (text: string, x: number, y: number, size: number, colour: string, align: CanvasTextAlign = 'left') => {
+      pen.font = `700 ${size}px 'Big Shoulders Variable', 'Arial Narrow', sans-serif`
+      pen.textAlign = align
+      pen.fillStyle = colour
+      pen.fillText(text, x, y)
+    }
+    const inner = clamp(R * 0.062, 14, 19)
+    if (R > 120) {
+      write('Mantle', R * 0.07, -R * 0.74, inner, '#ffe6c8')
+      write('Liquid iron', R * 0.07, -R * 0.36, inner, '#5c2c06')
+      write('Solid iron', R * 0.05, R * 0.045, inner * 0.92, '#6b3d10')
+    }
+    const top = Math.min(-R, at - 148 * size)
+    const end = done ? R + 92 * size : R
+    if (R > 90) {
+      write(home.name, 0, top - 14, 19, '#fff3dc', 'center')
+      write(exit(), 0, end + 15, 19, '#fff3dc', 'center')
+    }
+  }
+
+  /** The picture turns over in the middle of the Earth, because that is where up and down swap. */
+  const heading = () => Math.PI * smooth(portion(y, MIDDLE - 210, MIDDLE + 210))
+
+  function how() {
+    const depth = depthAt(y)
+    return { depth, along: y > MIDDLE ? 2 * CORE - depth : depth }
+  }
+
+  function drawNear(t: number, { cx, cy, high: tall }: ReturnType<typeof layout>, z: number) {
+    const k = clamp(Math.min(width / 420, tall / 330), 0.66, 1.35) * Math.exp(-3.4 * z)
+    const turn = heading()
     const reach = Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy)) / k + BACK + 20
 
     pen.setTransform(ratio, 0, 0, ratio, 0, 0)
-    pen.fillStyle = '#1a100a'
+    pen.fillStyle = SPACE
     pen.fillRect(0, 0, width, height)
     pen.translate(cx, cy)
     pen.scale(k, k)
@@ -211,10 +363,10 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     const low = y + out - BACK - reach
     const high = y + out - BACK + reach
     if (low < 0) {
-      sky(-900, 0, reach, ['#8fd0ea', '#fdf1cf'])
-      clouds(t)
+      sky(0, -1, reach)
+      drawClouds(pen, t, reach)
     }
-    if (high > END) sky(END + 900, END, reach, ['#8fd0ea', '#fff2d0'])
+    if (high > END) sky(END, 1, reach)
     for (let i = bands.length - 1; i >= 0; i--) drawBand(bands[i], low, high, reach, t)
     drawSea(low, high, reach, t)
 
@@ -244,7 +396,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
       pen.save()
       pen.translate(0, END)
       pen.rotate(Math.PI)
-      clouds(t)
+      drawClouds(pen, t, reach)
       if (seaside) {
         pen.fillStyle = 'rgb(95 201 214 / 0.92)'
         pen.beginPath()
@@ -282,7 +434,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     pen.save()
     pen.translate(0, y + out)
     const depth = depthAt(y)
-    const dark = portion(depth, 4, 50) * (1 - portion(depth, 2400000, 2900000)) * (seaside && y > floor ? 1 - portion(y, floor + 900, END) : 1)
+    const dark = portion(depth, 4, 50) * (1 - portion(depth, 2400000, 2900000)) * (seaside && y > floor ? 1 - portion(y, floor + 900, END) : 1) * (1 - portion(z, 0, 0.25))
     if (dark > 0.02) {
       const lamp = pen.createRadialGradient(0, -60, 20, 0, -30, 330)
       lamp.addColorStop(0, `rgb(255 228 160 / ${0.42 * dark})`)
@@ -333,8 +485,11 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     }
   }
 
+  const still = calm()
   const halt = eachFrame((dt, time) => {
     const next = marks[told]
+    if (away && !zoom) globe?.finish()
+    zoom = clamp(zoom + ((away ? 1 : -1) * dt) / (still ? 0.05 : 1.5))
     if (!done) {
       // A little slower near each picture, so there is time to look.
       const close = marks.some((mark) => mark.sprite && y > mark.y - 230 && y < mark.y + 60)
@@ -355,18 +510,23 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
     } else {
       // Bursts out, then settles.
       out = ease(out, seaside ? 62 + Math.sin(time * 1.3) * 5 : 96, 4.5, dt)
+      settled = ease(settled, 1, 3, dt)
       speed = ease(speed, 0, 2, dt)
       spin += speed * dt * 0.06
     }
     const band = bandAt(y)
     scatter(dt, band)
     draw(time)
-    tell.frame({ depth: depthAt(y), rising: y > MIDDLE, layer: done ? 'Fresh air' : band.name, grain: band.grain, underSea: seaside && y > MIDDLE, busy: clamp(speed / 380) })
+    tell.frame({ ...how(), rising: y > MIDDLE, layer: done ? 'Fresh air' : band.name, grain: band.grain, underSea: seaside && y > MIDDLE, busy: clamp(speed / 380) })
   })
 
   return {
     dig(on: boolean) {
       digging = on && !done
+    },
+    /** Steps back to look at the whole planet, or comes close again. */
+    look(whole: boolean) {
+      away = whole
     },
     /** Jumps to a point along the way, from 0 to 1. */
     skip(to: number) {
@@ -375,6 +535,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, seasid
       if (told < 0) told = marks.length
     },
     dispose() {
+      globe?.stop()
       halt()
       unfit()
     },
