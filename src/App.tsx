@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { allPlaces, cities, compass, country, guessHome, nearestTown, otherSide, plain, type Place } from './antipode.ts'
 import { Bar } from './kit/Bar.tsx'
+import { Help } from './kit/Help.tsx'
 import { Icon } from './kit/Icon.tsx'
 import { recall, remember } from './kit/memory.ts'
 import { share } from './kit/share.ts'
@@ -122,6 +123,7 @@ export default function App() {
   const [took, setTook] = useState(0)
   const [near, setNear] = useState<{ town: Place; away: number } | null>(null)
   const [searching, setSearching] = useState(false)
+  const [help, setHelp] = useState(false)
   const [shared, setShared] = useState('')
   const [far, setFar] = useState(false)
 
@@ -329,6 +331,9 @@ export default function App() {
           <Icon name={far ? 'zoomIn' : 'zoomOut'} />
           {far ? 'Zoom in' : 'Zoom out'}
         </button>
+        <button type="button" className="tool" aria-label="Help" title="Help" onClick={() => setHelp(true)}>
+          <Icon name="help" />
+        </button>
       </Bar>
 
       <main data-end={took > 0 || undefined}>
@@ -447,6 +452,17 @@ export default function App() {
           />
         )}
       </Sheet>
+      <Help
+        open={help}
+        title="How to dig"
+        onClose={() => setHelp(false)}
+        steps={[
+          ['Dig', 'Press and hold anywhere on the earth, or tap Dig, to burrow straight down.'],
+          ['Layers', 'Cut through topsoil, crust, mantle, and core all the way to the opposite side — 12,742 km down.'],
+          ['Zoom out', 'Use Zoom out at the top (or scroll wheel) to watch your tunnel grow across the globe.'],
+        ]}
+        keys="hold Space or Enter to dig."
+      />
     </div>
   )
 }
