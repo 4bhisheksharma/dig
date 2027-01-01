@@ -1,0 +1,18 @@
+/* The page for addresses that lead nowhere. */
+.shaft {
+  transform: translateY(-112px);
+  transition: transform 1.8s cubic-bezier(0.4, 0, 0.3, 1);
+}
+
+.digger {
+  transform: translateY(80px);
+  transition: transform 1.8s cubic-bezier(0.4, 0, 0.3, 1);
+}
+
+.lost[data-on] .shaft {
+  transform: none;
+}
+
+.lost[data-on] .digger {
+  transform: translateY(212px);
+}

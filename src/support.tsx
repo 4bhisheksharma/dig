@@ -8,6 +8,6 @@ import { Support } from './kit/Support.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Support siteName="Dig" />
+    <Support siteName="Dig" line="If you made it out the other side, you must be hungry by now." />
   </StrictMode>,
 )

@@ -457,11 +457,11 @@ export default function App() {
         title="How to dig"
         onClose={() => setHelp(false)}
         steps={[
-          ['Dig', 'Press and hold anywhere on the earth, or tap Dig, to burrow straight down.'],
-          ['Layers', 'Cut through topsoil, crust, mantle, and core all the way to the opposite side — 12,742 km down.'],
-          ['Zoom out', 'Use Zoom out at the top (or scroll wheel) to watch your tunnel grow across the globe.'],
+          ['Dig', 'Press and hold on the ground, or hold the Dig button.'],
+          ['Keep going', 'You pass through soil, rock and the core, and come out on the other side of the world.'],
+          ['Zoom out', 'See the whole Earth, and how far you’ve got.'],
         ]}
-        keys="hold Space or Enter to dig."
+        keys="hold the space bar or Enter to dig."
       />
     </div>
   )
